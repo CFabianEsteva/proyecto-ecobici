@@ -1,0 +1,284 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{fancyhdr}
+\usepackage{xcolor}
+\usepackage[hidelinks,colorlinks=true,urlcolor=blue,linkcolor=black]{hyperref}
+\usepackage{microtype}
+\graphicspath{{../figures/}}
+
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Minería de Datos --- Informe Final}
+\rhead{\small Ecobici, 2025--2026}
+\cfoot{\thepage}\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\parindent}{0pt}\setlength{\parskip}{6pt}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{1cm}
+{\LARGE\bfseries Universidad Nacional Autónoma de México\par}
+\vspace{0.3cm}
+{\large Instituto de Investigaciones en Matemáticas Aplicadas y en Sistemas\par}
+\vspace{0.6cm}
+\rule{\textwidth}{0.4pt}\\[0.3cm]
+{\Large\bfseries Minería de Datos --- Informe Final\par}
+\vspace{0.3cm}
+{\large\bfseries Perfiles de uso y predicción de la demanda horaria observada en el sistema de bicicletas públicas Ecobici de la Ciudad de México (2025--2026)\par}
+\rule{\textwidth}{0.4pt}
+
+\vspace{1.2cm}
+\begin{tabular}{ll}
+\textbf{Integrantes del equipo:} & \textbf{Núm. de cuenta}\\[6pt]
+Briones Sánchez Erick Alan & 424074784\\
+Esteva Gallegos Carlos Fabián & 423089497\\
+López Espinoza Ashley Yael & 319129391\\
+\end{tabular}
+
+\vspace{1.5cm}
+{\large\bfseries Profesor:}\\ Dra. Ileana Angélica Grave Aguilar\\[0.3cm]
+{\large\bfseries Ayudante:}\\ Roberto Jhoshua Alegre Ventura
+\vfill
+{\small Proceso CRISP-DM --- 35.6 millones de viajes --- 22 archivos mensuales}
+\end{titlepage}
+
+% ------------------------------------------------------------------
+\section*{Resumen}
+Se analizaron 22 archivos mensuales de viajes de Ecobici (enero 2025 a octubre 2026, $\approx$35.6 millones de viajes) siguiendo el proceso CRISP-DM y una arquitectura de datos \emph{medallion}. Tras integrar y validar los archivos (35.6 millones de viajes aceptados), se agruparon las cicloestaciones en cuatro perfiles de uso con k-medias y se compararon modelos de regresión para predecir los retiros por estación y hora. Incorporar el perfil de la estación, junto con variables de calendario y rezagos de demanda, mejora la predicción frente a un modelo de referencia (media histórica por estación, hora y día): el error medio absoluto baja de 1.53 a 1.44 retiros/hora y el $R^2$ sube de 0.63 a 0.70 con un modelo XGBoost. Los mayores errores se concentran en los picos de las estaciones más demandadas, donde la demanda observada probablemente está censurada por falta de bicicletas.
+
+\textbf{Palabras clave:} minería de datos, CRISP-DM, agrupamiento, regresión, bicicletas públicas, Ecobici.
+
+% ------------------------------------------------------------------
+\section{Problema y objetivos}
+Ecobici publica archivos CSV mensuales de viajes que no forman una estructura analítica lista para usar: nomenclatura no uniforme, sin coordenadas de estaciones y con discontinuidades históricas. Por volumen y homogeneidad, el estudio se acota a 2025--2026, que corresponde al sistema de bicicletas negras ya expandido. La pregunta de investigación es: \emph{¿qué perfiles de uso pueden descubrirse al agrupar las cicloestaciones según sus patrones horarios y semanales de retiros y arribos, y en qué medida incorporar esos perfiles, junto con variables de calendario, mejora la predicción de los retiros por estación y hora frente a un modelo de referencia?} De ahí se derivan dos objetivos de minería: (a)~un modelo descriptivo de perfiles de estación y (b)~un modelo predictivo de retiros por estación y hora.
+
+% ------------------------------------------------------------------
+\section{Metodología}
+El proyecto sigue el proceso \textbf{CRISP-DM} (comprensión del negocio y de los datos, preparación, modelado, evaluación y despliegue) y organiza los datos en una \textbf{arquitectura medallion} de tres capas de calidad creciente, que da trazabilidad del resultado hasta el dato original:
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Bronze.} El dato crudo tal como se publica, sin modificar. Solo se inventaría y perfila cada archivo (huella \emph{hash}, número de registros, tipos, fin de línea, rango de fechas) para saber qué se tiene y qué problemas trae.
+  \item \textbf{Silver.} El dato limpio y validado: esquema unificado, fecha y hora convertidas a \emph{timestamp}, reglas de validación con registro del motivo de rechazo y deduplicación. Se escribe en formato columnar (parquet).
+  \item \textbf{Gold.} Las tablas agregadas listas para el análisis: demanda por estación y hora, perfiles de estación y la tabla de modelado.
+\end{itemize}
+
+El trabajo avanza de forma encadenada: cada etapa toma como insumo el producto de la anterior. La secuencia completa es:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Bronze} (sección~3): se inventarían y perfilan los 22 archivos crudos.
+  \item \textbf{Silver} (sección~3): con ese diagnóstico se limpian y validan los viajes.
+  \item \textbf{Gold} (sección~4): a partir del silver se agregan las tablas analíticas.
+  \item \textbf{Exploración} (sección~5): sobre el gold se describen los patrones de uso.
+  \item \textbf{Agrupamiento} (sección~6): con el perfil de estación (gold) se descubren los grupos de uso.
+  \item \textbf{Modelado} (sección~7): con la tabla de modelado (gold) más el grupo de cada estación se predicen los retiros.
+  \item \textbf{Evaluación} (sección~8): se comparan los modelos y se analizan sus errores.
+\end{enumerate}
+
+% ------------------------------------------------------------------
+\section{Datos y preparación (capas bronze y silver)}
+El trabajo arranca por la base: primero conocer el dato crudo (bronze) y luego limpiarlo (silver). Los 22 archivos contienen nueve campos (género, edad, bici, estación y fecha/hora de retiro y de arribo) y no incluyen coordenadas. El perfilado inicial (capa \emph{bronze}) detectó cambios de esquema dentro de la ventana: \texttt{Edad\_Usuario} pasa de entero a decimal y el fin de línea de LF a CRLF a partir de 2026-06; valores de género no uniformes (\texttt{F, M, O, ?, NULL}); identificadores de estación con ceros a la izquierda; y viajes cuyo retiro cae en meses anteriores.
+
+El \emph{bronze} no modifica nada: por cada archivo registra su huella \emph{hash}, tamaño, número de registros y los diagnósticos anteriores en una bitácora, de modo que siempre se puede volver al dato original.
+
+En la capa \emph{silver} se corrigieron esos problemas y se unificó el esquema, procesando los archivos uno por uno para respetar el fin de línea (LF o CRLF) de cada uno. En concreto: la edad se convirtió a entero, los identificadores de estación a texto sin ceros a la izquierda, el carácter invisible de fin de línea (\texttt{\textbackslash r}) se eliminó, los valores de género se homologaron (\texttt{?} y \texttt{NULL} a ``no disponible'') y la fecha y la hora se unieron en una marca de tiempo (\emph{timestamp}) con la que se puede calcular la duración y extraer hora y día de la semana. Después se aplicaron reglas de validación, descartando los registros que fallaban y guardando el motivo:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item fecha u hora no interpretables, o estación de retiro/arribo vacía;
+  \item arribo anterior al retiro (imposible);
+  \item duración menor a 1 minuto (viaje falso) o mayor a 24 horas (bici no devuelta);
+  \item retiro fuera de la ventana 2025-01 a 2026-10.
+\end{itemize}
+De 35{,}612{,}262 registros se aceptaron 35{,}610{,}188 (99.99\,\%); el resto se resume en la tabla~\ref{tab:rechazos}. No se hallaron duplicados exactos entre archivos (que indicarían una republicación). El resultado se guardó en formato columnar (parquet), partido por mes. Las coordenadas, ausentes en los CSV, se tomaron del feed GBFS (677 estaciones), que empata con 677 de los identificadores observados.
+
+\begin{table}[H]
+\centering
+\caption{Resultado de la validación (capa silver).}
+\label{tab:rechazos}
+\begin{tabular}{@{}lr r@{}}
+\toprule
+\textbf{Resultado} & \textbf{Registros} & \textbf{\%}\\
+\midrule
+Aceptados               & 35{,}610{,}188 & 99.994\\
+Duración $>$ 24 h       & 1{,}079        & 0.003\\
+Duración $<$ 1 min      & 898            & 0.003\\
+Fuera de ventana        & 97             & 0.000\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ------------------------------------------------------------------
+\section{Tablas analíticas (capa gold)}
+El silver tiene una fila por viaje; los modelos, en cambio, necesitan la demanda por \emph{estación y hora}. En el \emph{gold} se cambia de unidad: cada viaje se desdobla en dos eventos ---un retiro en su estación de origen y un arribo en su estación de destino--- y se cuentan por estación y hora. Con ello se construyeron tres tablas listas para el análisis:
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Demanda por estación y hora} (10{,}877{,}171 filas): número de retiros y arribos en cada hora. Para que el modelo también vea cuándo la demanda fue \emph{cero}, se usa una \emph{rejilla completa}: se generan todas las horas entre la primera y la última con actividad de cada estación (su \emph{vigencia}, pues no todas operaron todo el periodo) y las horas sin viajes se rellenan con 0. A cada fila se añaden atributos de calendario (hora, día de la semana, mes, fin de semana, festivos de México) y las coordenadas de la estación tomadas del catálogo GBFS.
+  \item \textbf{Perfil de estación} (96 variables por estación): el uso medio de retiros y de arribos para cada hora del día y tipo de día (hábil o fin de semana). Se \emph{normaliza} dividiendo entre el total de la estación, de modo que las 96 variables sumen~1; así se compara la \emph{forma} del uso y no el volumen (una estación chica y una grande con el mismo pico matutino se parecen). Este vector es la ``huella'' de cada estación y alimenta el agrupamiento.
+  \item \textbf{Tabla de modelado}: la demanda por hora enriquecida con rezagos (la demanda de 1, 24 y 168 horas atrás, es decir, la hora anterior, el día anterior y la semana anterior), medias históricas por estación-hora-día de la semana y el grupo de la estación. Para no filtrar información del futuro (\emph{data leakage}), las medias históricas se calcularon solo con el tramo de entrenamiento.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\section{Análisis exploratorio}
+Con las tablas gold ya construidas, el primer uso que les damos es \emph{describir} los datos antes de modelar: así verificamos que el comportamiento tenga sentido y conozcamos su estructura. El uso reproduce los patrones reportados oficialmente. Entre semana hay tres picos (mañana $\approx$8, mediodía $\approx$14 y tarde $\approx$18), mientras que en fin de semana el uso se concentra al mediodía (figura~\ref{fig:perfil}). La demanda se concentra en pocas estaciones (figura~\ref{fig:top}) y en las horas hábiles (figura~\ref{fig:heat}).
+
+\begin{figure}[H]\centering
+\includegraphics[width=.82\textwidth]{02_perfil_horario.png}
+\caption{Retiros medios por hora del día: día hábil vs. fin de semana.}
+\label{fig:perfil}
+\end{figure}
+
+\begin{figure}[H]\centering
+\begin{minipage}{.49\textwidth}\centering
+\includegraphics[width=\textwidth]{05_top_estaciones.png}
+\caption{Top 15 estaciones por retiros.}\label{fig:top}
+\end{minipage}\hfill
+\begin{minipage}{.49\textwidth}\centering
+\includegraphics[width=\textwidth]{06_heatmap_hora_dow.png}
+\caption{Retiros por hora y día de la semana.}\label{fig:heat}
+\end{minipage}
+\end{figure}
+
+En el tiempo, el volumen mensual se mantiene estable a lo largo de la ventana, con una ligera baja estacional en diciembre (figura~\ref{fig:mes}); el uso es mayor entre semana que en fin de semana (figura~\ref{fig:dow}), consistente con un uso de traslado al trabajo o la escuela. La duración de los viajes se concentra en pocos minutos (figura~\ref{fig:dur}), propia de trayectos urbanos cortos punto a punto.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.8\textwidth]{01_viajes_por_mes.png}
+\caption{Viajes por mes en la ventana de estudio.}\label{fig:mes}
+\end{figure}
+
+\begin{figure}[H]\centering
+\begin{minipage}{.49\textwidth}\centering
+\includegraphics[width=\textwidth]{03_viajes_por_dow.png}
+\caption{Retiros por día de la semana.}\label{fig:dow}
+\end{minipage}\hfill
+\begin{minipage}{.49\textwidth}\centering
+\includegraphics[width=\textwidth]{04_duracion.png}
+\caption{Distribución de la duración del viaje ($\leq$120 min, muestra).}\label{fig:dur}
+\end{minipage}
+\end{figure}
+
+% ------------------------------------------------------------------
+\section{Modelo descriptivo: perfiles de estación}
+Una vez descrito el uso global, el siguiente paso responde la primera parte de la pregunta de investigación: \emph{¿qué perfiles de uso pueden descubrirse al agrupar las cicloestaciones según sus patrones horarios y semanales?} Se trata de un problema \emph{no supervisado}: nadie etiquetó las estaciones; el algoritmo debe hallar por sí mismo los grupos a partir de su comportamiento.
+
+Cada estación se representa por su \emph{perfil normalizado} (96 variables: retiros y arribos por hora del día y tipo de día, tomados de la tabla de perfil del gold). Sobre esos vectores se aplica \textbf{k-medias}, que agrupa las estaciones cuyos perfiles son más parecidos entre sí. Como k-medias exige fijar de antemano el número de grupos $k$, se probaron valores de 2 a 7 y se midió el \emph{coeficiente de silueta} (qué tan separados y compactos quedan los grupos). Su máximo está en $k=2$, pero la curva queda casi plana para $k\geq3$ (figura~\ref{fig:silueta}): la partición en dos grupos es la más ``limpia'' pero demasiado gruesa para interpretarse, así que se fijó \textbf{$k=4$}, que da perfiles distinguibles sin perder calidad de separación apreciable.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.55\textwidth]{07_cluster_silueta.png}
+\caption{Coeficiente de silueta según el número de grupos $k$.}\label{fig:silueta}
+\end{figure}
+
+Los cuatro grupos resultantes (tamaños 245, 70, 174 y 188) se distinguen por el balance entre retiros y arribos a lo largo del día (figura~\ref{fig:perfiles}) y muestran coherencia espacial (figura~\ref{fig:mapa}):
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Destino de mañana} (grupo 1, $n=70$): fuerte pico de \emph{arribos} entre 8 y 9~h; corresponde a zonas de oficinas y escuelas al poniente de la ciudad.
+  \item \textbf{Residencial / origen de mañana} (grupo 0, $n=245$): retiros en la mañana y arribos dominantes por la tarde; predomina en la periferia.
+  \item \textbf{Mixtas} (grupos 2 y 3, $n=174$ y $188$): perfiles equilibrados en zonas centrales.
+\end{itemize}
+
+\begin{figure}[H]\centering
+\includegraphics[width=.95\textwidth]{08_cluster_perfiles.png}
+\caption{Perfil horario medio por grupo (día hábil): retiros y arribos.}
+\label{fig:perfiles}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=.6\textwidth]{09_cluster_mapa.png}
+\caption{Distribución espacial de los grupos de estación.}
+\label{fig:mapa}
+\end{figure}
+
+Estos cuatro grupos son la respuesta a la primera parte de la pregunta de investigación: sí existen perfiles de uso diferenciados y además son coherentes con la geografía de la ciudad. Es importante notar que el algoritmo \emph{no} conoce la ubicación de las estaciones —solo sus patrones horarios— y aun así los grupos se separan en el mapa (destino laboral al poniente, residencial en la periferia, mixtas en el centro); esa coherencia espacial, que no se impuso, valida que los perfiles capturan un comportamiento real de movilidad. En términos del problema, estos perfiles son accionables: identifican dónde faltarán bicicletas en la mañana (grupos de origen) frente a dónde se saturarán de arribos (grupos de destino), que es justo la información que necesita una estrategia de redistribución. Finalmente, el grupo de cada estación se guarda (\texttt{station\_clusters.csv}) y se usa como variable en el modelo predictivo, para contestar la segunda parte de la pregunta: cuánto ayuda este perfil a predecir la demanda.
+
+% ------------------------------------------------------------------
+\section{Modelo predictivo: retiros por estación y hora}
+Con los grupos ya definidos, abordamos la segunda parte de la pregunta: \emph{¿en qué medida incorporar el perfil de estación, junto con variables de calendario, mejora la predicción de los retiros por estación y hora frente a un modelo de referencia?} La tarea es \emph{supervisada}: para cada estación y cada hora queremos predecir cuántos retiros habrá.
+
+\textbf{Cómo se evalúa de forma honesta.} Como los datos son una serie en el tiempo, no se puede partir al azar (sería ``hacer trampa'' prediciendo el pasado con información del futuro). Se usa una \emph{validación temporal}: el modelo aprende con los datos hasta julio de 2026 (9.27 millones de filas) y se evalúa sobre meses que nunca vio, agosto--octubre de 2026 (1.49 millones). Así se simula el uso real: predecir el futuro con solo el pasado.
+
+\textbf{Contra qué se compara (modelo de referencia).} El punto de partida es una regla simple pero exigente: predecir, para cada estación-hora-día de la semana, su \emph{media histórica}. Es decir, ``un martes a las 8 en esta estación suele haber $X$ retiros''. Cualquier modelo útil debe superarla.
+
+\textbf{Qué modelos y con qué información.} Se comparan tres modelos de complejidad creciente ---regresión lineal, árbol de decisión y XGBoost--- en dos configuraciones de variables:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \textbf{A --- calendario + rezagos:} hora, día, mes, festivo y la demanda de 1, 24 y 168 horas atrás (la hora, el día y la semana anteriores).
+  \item \textbf{B --- A + perfil de estación:} además, el grupo de la estación y sus medias históricas. Es decir, A más ``saber qué tipo de estación es''.
+\end{itemize}
+La comparación A vs. B es la que responde la pregunta: aísla \emph{cuánto aporta} el perfil. Las métricas: \textbf{MAE} (error promedio, en retiros/hora), \textbf{RMSE} (parecido, pero castiga más los errores grandes) y \textbf{$R^2$} (fracción de la variación de la demanda que el modelo explica; 1 es perfecto). Los resultados están en la tabla~\ref{tab:metrics} y la figura~\ref{fig:mae}.
+
+\begin{table}[H]
+\centering
+\caption{Desempeño en el conjunto de prueba (ago--oct 2026). MAE y RMSE en retiros/hora.}
+\label{tab:metrics}
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+\textbf{Modelo} & \textbf{Configuración} & \textbf{MAE} & \textbf{RMSE} & \textbf{$R^2$}\\
+\midrule
+Referencia (media s$\times$h$\times$dow) & --- & 1.532 & 2.725 & 0.627\\
+\midrule
+Lineal  & A: calendario + rezagos & 1.595 & 2.738 & 0.624\\
+Árbol   & A: calendario + rezagos & 1.539 & 2.632 & 0.652\\
+XGBoost & A: calendario + rezagos & 1.527 & 2.578 & 0.666\\
+\midrule
+Lineal  & B: + perfil de estación & 1.467 & 2.569 & 0.669\\
+Árbol   & B: + perfil de estación & 1.443 & 2.496 & 0.687\\
+\textbf{XGBoost} & \textbf{B: + perfil de estación} & \textbf{1.436} & \textbf{2.440} & \textbf{0.701}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=.72\textwidth]{10_mae_modelos.png}
+\caption{MAE por modelo y configuración; la línea punteada es el modelo de referencia.}
+\label{fig:mae}
+\end{figure}
+
+\textbf{Lectura de los resultados.} La configuración A (calendario y rezagos, sin saber qué estación es) \emph{apenas} iguala a la referencia. Esto no es un fracaso, sino una pista reveladora: la referencia ya es fuerte porque conoce la identidad de cada estación, y A no la tiene. La mejora clara aparece al añadir el perfil de estación (configuración B): todos los modelos saltan por encima de la referencia. El mejor, \textbf{XGBoost~B}, baja el error medio (MAE) de 1.53 a 1.44 retiros/hora, el RMSE de 2.72 a 2.44 y sube el $R^2$ de 0.63 a 0.70 ---es decir, pasa de explicar el 63\,\% a explicar el 70\,\% de la variación de la demanda.
+
+\textbf{Respuesta a la pregunta de investigación.} Sí, y de forma medible: incorporar el perfil de estación junto con las variables de calendario mejora la predicción de los retiros por estación y hora frente al modelo de referencia. El salto entre A y B ---idénticos salvo por el perfil--- muestra que buena parte de esa mejora proviene justamente de saber a qué grupo de uso pertenece cada estación, el mismo que descubrimos en la sección anterior.
+
+% ------------------------------------------------------------------
+\section{Evaluación de errores}
+Un promedio global no basta: un buen diagnóstico exige ver \emph{dónde} acierta y dónde falla el modelo, porque eso dice si los errores son inofensivos o si apuntan a un problema de fondo. Analizamos los errores de XGBoost~B en tres cortes.
+
+\textbf{Por hora del día} (figura~\ref{fig:maeh}): el error es bajo de madrugada ---cuando casi no hay viajes y acertar es fácil--- y crece en las horas pico, cuando hay más demanda y más variabilidad. Es el comportamiento esperable: el modelo se equivoca más donde hay más que predecir.
+
+\textbf{Por grupo de estación} (figura~\ref{fig:maec}): el error es mayor en los grupos de estaciones más demandadas. Igual que antes, no es que el modelo sea ``peor'' ahí, sino que esas estaciones mueven volúmenes grandes, así que un mismo error relativo se ve mayor en términos absolutos.
+
+\textbf{Caso concreto} (figura~\ref{fig:serie}): la estación más usada, 271-272 (Buenavista), durante la primera semana de prueba. El modelo sigue muy bien el ritmo diario (sabe cuándo sube y baja), pero \emph{subestima} los picos matutinos más extremos: observa hasta 120--145 retiros en una hora y predice $\approx$90. Este error no es aleatorio y tiene una lectura importante para el problema: es justo donde la \emph{demanda observada} probablemente está \emph{censurada}. Cuando la estación se queda sin bicicletas, los retiros que no pudieron ocurrir no se registran; el modelo aprende de esos conteos ya recortados y por eso ``no cree'' que el pico pueda ser tan alto. En otras palabras, el modelo predice bien la demanda \emph{registrada}, pero esa demanda es un piso de la demanda \emph{real}.
+
+\begin{figure}[H]\centering
+\begin{minipage}{.49\textwidth}\centering
+\includegraphics[width=\textwidth]{11_mae_por_hora.png}
+\caption{MAE por hora del día (XGBoost B).}\label{fig:maeh}
+\end{minipage}\hfill
+\begin{minipage}{.49\textwidth}\centering
+\includegraphics[width=\textwidth]{12_mae_por_cluster.png}
+\caption{MAE por grupo de estación (XGBoost B).}\label{fig:maec}
+\end{minipage}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{13_serie_obs_pred.png}
+\caption{Retiros observados vs. predichos en la estación más demandada, primera semana de prueba.}
+\label{fig:serie}
+\end{figure}
+
+% ------------------------------------------------------------------
+\section{Conclusiones y limitaciones}
+
+\textbf{Respuesta al problema.} La pregunta de investigación tenía dos partes, y el proyecto responde ambas:
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \emph{¿Qué perfiles de uso pueden descubrirse?} Agrupando las estaciones por sus patrones horarios y semanales de retiros y arribos aparecen \textbf{cuatro perfiles claros}: estaciones de \emph{destino} de mañana (oficinas y escuelas), \emph{residenciales/origen} de mañana (periferia) y dos tipos de estaciones \emph{mixtas} (zonas centrales). No se les dio la ubicación y aun así se ordenan geográficamente, lo que confirma que los perfiles reflejan movilidad real.
+  \item \emph{¿En qué medida mejoran la predicción?} De forma medible: añadir el perfil de estación a las variables de calendario y rezagos lleva el mejor modelo (XGBoost) de un $R^2$ de 0.63 a 0.70 y reduce el error medio de 1.53 a 1.44 retiros/hora frente al modelo de referencia. La comparación controlada A vs.\ B demuestra que esa mejora proviene específicamente de conocer el perfil de uso de cada estación.
+\end{enumerate}
+En conjunto: los perfiles no solo describen el sistema, también lo predicen mejor, y señalan dónde faltarán bicicletas frente a dónde se saturarán ---la información que necesita una estrategia de redistribución.
+
+\textbf{Lo que aportó el proceso.} CRISP-DM con arquitectura \emph{medallion} permitió integrar de forma reproducible y trazable 35.6 millones de viajes, detectando y corrigiendo problemas de calidad reales (cambios de esquema, fin de línea, identificadores, viajes anómalos) que de otro modo habrían contaminado los modelos.
+
+\textbf{Limitaciones.} El hallazgo central de la evaluación es también la principal limitación: los datos miden \emph{demanda observada}, no real ---cuando una estación se vacía, la demanda insatisfecha no se registra---, lo que hace que el modelo subestime los picos de las estaciones más saturadas. Además, las coordenadas provienen del estado \emph{actual} del feed GBFS, por lo que estaciones retiradas o muy nuevas pueden quedar sin ubicación, y la ampliación anunciada de la red podría introducir un cambio estructural hacia el final de la ventana.
+
+\textbf{Trabajo futuro.} Modelar explícitamente la censura de la demanda (p.\ ej.\ con los periodos en que cada estación estuvo vacía o llena) para estimar la demanda real, y evaluar el efecto de la ampliación de la red sobre los perfiles y la predicción.
+
+\end{document}

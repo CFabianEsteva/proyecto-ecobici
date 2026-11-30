@@ -1,0 +1,277 @@
+\documentclass[11pt]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[hidelinks,colorlinks=true,urlcolor=blue,linkcolor=black]{hyperref}
+\usepackage{microtype}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small Minería de Datos --- Propuesta de Proyecto Final}
+\rhead{\small Ecobici, 2025--2026}
+\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\begin{document}
+
+% ------------------------------------------------------------------
+% Portada
+% ------------------------------------------------------------------
+\begin{titlepage}
+\centering
+
+\vspace*{0.5cm}
+\IfFileExists{iimas.png}{\includegraphics[height=2.2cm]{iimas.png}\hspace{2cm}}{}%
+\IfFileExists{unam.png}{\includegraphics[height=2.2cm]{unam.png}}{}
+
+\vspace{0.8cm}
+{\LARGE\bfseries Universidad Nacional Autónoma de México\par}
+\vspace{0.3cm}
+{\large Instituto de Investigaciones en Matemáticas Aplicadas y en Sistemas\par}
+
+\vspace{0.6cm}
+\rule{\textwidth}{0.4pt}\\[0.3cm]
+{\Large\bfseries Minería de Datos\par}
+\vspace{0.3cm}
+{\large Propuesta de Proyecto Final\par}
+\vspace{0.4cm}
+{\large\bfseries Perfiles de uso y predicción de la demanda horaria observada en el sistema de bicicletas públicas Ecobici de la Ciudad de México (2025--2026)\par}
+\rule{\textwidth}{0.4pt}
+
+\vspace{1.5cm}
+\begin{tabular}{ll}
+\textbf{Integrantes del equipo:} & \textbf{Núm. de cuenta}\\[6pt]
+Briones Sánchez Erick Alan & 424074784\\
+Esteva Gallegos Carlos Fabián & 423089497\\
+López Espinoza Ashley Yael & 319129391\\
+\end{tabular}
+
+\vspace{2cm}
+{\large\bfseries Profesor:}\\
+Dra. Ileana Angélica Grave Aguilar\\[0.4cm]
+{\large\bfseries Ayudante:}\\
+Roberto Jhoshua Alegre Ventura
+
+\vfill
+\end{titlepage}
+
+% ------------------------------------------------------------------
+\section*{Resumen}
+
+Ecobici, el sistema de bicicletas públicas de la Ciudad de México, publica desde 2010 archivos mensuales de viajes que no forman una estructura analítica lista para usar: su nomenclatura no es uniforme y no incluyen coordenadas de las estaciones. Dado el volumen acumulado de dieciséis años de archivos y las discontinuidades históricas de la serie (la pandemia de COVID-19 y el cambio de sistema de 2022), este proyecto se restringe a la ventana más reciente y homogénea, de enero de 2025 a octubre de 2026: 22 archivos mensuales con cerca de 35.6 millones de viajes. Se propone aplicar el proceso CRISP-DM con dos fines: agrupar las cicloestaciones en perfiles de uso según sus patrones horarios y semanales de retiros y arribos (aprendizaje no supervisado), y comparar modelos de regresión que predigan los retiros observados por estación y hora (aprendizaje supervisado). Los modelos se evaluarán con validación temporal y métricas de predicción numérica frente a un modelo de referencia, tratando explícitamente la diferencia entre demanda observada y demanda real.
+
+\textbf{Palabras clave:} minería de datos, CRISP-DM, agrupamiento, regresión, bicicletas públicas, Ecobici.
+
+% ------------------------------------------------------------------
+\section{Planteamiento del problema}
+
+Ecobici opera en la Ciudad de México desde 2010 y ha crecido de forma acelerada: en 2024 superó los 22 millones de viajes, un aumento de 82.66\,\% respecto de 2023, con 689 cicloestaciones distribuidas en seis alcaldías y un promedio de 71{,}619 viajes diarios (Expansión, 2025). Su uso se concentra en ciertas zonas y días, y responde sobre todo a traslados al trabajo o a centros de estudio: el 67\,\% de los usuarios activos usa la bicicleta con ese fin, y la mayor demanda ocurre martes y jueves (Heraldo de México, 2025). Además, el uso sigue una estacionalidad anual marcada y, entre semana, presenta tres picos horarios (de 7:00 a 9:00, de 14:00 a 15:00 y de 17:00 a 19:00), mientras que en fin de semana el pico se desplaza al mediodía (Secretaría de Movilidad de la Ciudad de México [SEMOVI], 2024).
+
+Esta demanda es desigual en el espacio y en el tiempo, de modo que unas cicloestaciones tienden a quedarse sin bicicletas y otras sin anclajes libres; el caso más notable es la estación 271-272 (Buenavista), la más usada del sistema, donde por las tardes llegan más viajes de los que salen (SEMOVI, 2024). Entender \emph{qué tipos de uso existen} entre las cicloestaciones y \emph{qué tan predecible es su demanda} es un paso previo para cualquier decisión de redistribución, ubicación o ampliación.
+
+Sin embargo, los datos disponibles no ofrecen una estructura analítica lista para usar. El sistema publica un feed GBFS (\emph{General Bikeshare Feed Specification}) que describe el estado actual de la red y, por diseño, no conserva historia, junto con archivos CSV mensuales de viajes (Ecobici, s.f.-a). El histórico suma más de 200 archivos (de 2010-02 en adelante), sus nombres no son uniformes entre años, lo que sugiere cambios de esquema y archivos republicados, y no incluye las coordenadas de las estaciones. Tampoco existe un registro público de la disponibilidad histórica de bicicletas (Instituto de Transparencia, Acceso a la Información Pública, Protección de Datos Personales y Rendición de Cuentas de la Ciudad de México [INFOCDMX], 2023). Sin un proceso reproducible de integración y control de calidad, cualquier modelo heredaría los errores de los datos.
+
+A ello se suman discontinuidades en la serie. La pandemia de COVID-19 redujo los viajes a cerca de la mitad: el promedio diario pasó de 23{,}056 viajes en 2019 a 11{,}016 en 2020; además, entre agosto y octubre de 2022 el sistema de bicicletas rojas fue sustituido por el de bicicletas negras, seguido de una expansión que concluyó en 2024 (SEMOVI, 2024). Estas discontinuidades cambian el volumen y la forma de los patrones de uso. Por ese motivo, y por el volumen acumulado de dieciséis años de archivos, este proyecto acota el estudio a la ventana más reciente y homogénea, de 2025-01 a 2026-10, que corresponde íntegramente al sistema de bicicletas negras ya expandido y queda fuera del efecto de la pandemia y del cambio de sistema.
+
+Por último, los viajes registrados no equivalen a la demanda total: cuando una estación está vacía, la demanda no satisfecha no queda registrada, y cuando está llena, los arribos también se ven limitados. Los datos miden \emph{demanda observada}, y esa limitación debe tratarse de forma explícita (sección~\ref{sec:limitaciones}).
+
+En síntesis, no se conocen con claridad los perfiles de uso de las cicloestaciones en la configuración actual del sistema, ni cuánto mejora la predicción de la demanda horaria observada al incorporar esos perfiles y la información de calendario, respecto de un criterio de referencia simple.
+
+% ------------------------------------------------------------------
+\section{Pregunta de investigación y objetivos}
+
+\subsection{Pregunta de investigación}
+\begin{quote}
+\emph{\textquestiondown{}Qué perfiles de uso pueden descubrirse al agrupar las cicloestaciones de Ecobici según sus patrones horarios y semanales de retiros y arribos, y en qué medida incorporar esos perfiles, junto con variables de calendario, mejora la predicción de los retiros por estación y hora frente a un modelo de referencia?}
+\end{quote}
+
+\subsection{Objetivos}
+
+\textbf{Objetivo general.} Descubrir perfiles de uso de las cicloestaciones de Ecobici y evaluar modelos que predigan la demanda horaria observada de retiros, siguiendo el proceso CRISP-DM.
+
+\textbf{Objetivos específicos.}
+\begin{enumerate}[leftmargin=*]
+  \item Construir un proceso reproducible que integre los archivos mensuales de viajes del periodo de estudio, con registro de calidad, de cambios de esquema y de cambios en la identificación de estaciones.
+  \item Caracterizar los patrones de uso mediante análisis exploratorio y técnicas de agrupación (modelo descriptivo).
+  \item Entrenar y comparar al menos tres esquemas de regresión frente a un modelo de referencia (modelo predictivo).
+  \item Evaluar los modelos con una validación que respete el orden temporal y con métricas de predicción numérica, e interpretar los resultados en términos del problema.
+  \item Definir una estrategia para analizar el efecto de la ampliación anunciada de la red (de 687 a 1{,}111 cicloestaciones) sobre los resultados, en caso de que ocurra dentro de la ventana de estudio.
+\end{enumerate}
+
+\subsection{Alcance y delimitación}
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Unidad de análisis:} cicloestación por hora.
+  \item \textbf{Periodo de estudio:} archivos mensuales publicados de 2025-01 a 2026-10 (22 archivos, $\approx$ 35.6 millones de viajes).
+  \item \textbf{Sistema:} únicamente el sistema de bicicletas negras ya expandido; se excluyen la pandemia (2020--2022) y el cambio de sistema de 2022, que motivan la elección de esta ventana pero quedan fuera de ella.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\section{Descripción de los datos}
+
+El conjunto principal son los 22 archivos CSV mensuales de 2025-01 a 2026-10, con cerca de 35.6 millones de viajes. Cada viaje tiene nueve campos (tabla~\ref{tab:campos}): no incluye coordenadas de las estaciones, por lo que la información espacial deberá tomarse de un catálogo externo. Un perfilado inicial detectó varios problemas de calidad que la fase de preparación deberá resolver:
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Esquema no estable.} \texttt{Edad\_Usuario} aparece como entero en 2025 y con decimal (por ejemplo, \texttt{22.0}) en archivos de 2026; el fin de línea es LF hasta 2026-05 y CRLF desde 2026-06.
+  \item \textbf{Valores faltantes y no uniformes.} \texttt{Genero\_Usuario} toma valores \texttt{F}, \texttt{M}, \texttt{O}, \texttt{?} y \texttt{NULL}.
+  \item \textbf{Identificadores de estación.} Son numéricos con ceros a la izquierda (por ejemplo, \texttt{034}); deben tratarse como texto para no perder el código.
+  \item \textbf{Viajes que cruzan el mes.} Hay retiros cuya fecha pertenece al mes anterior (por ejemplo, en 2025-01 existen retiros fechados el 31/12/2024); la asignación de un viaje a un periodo debe definirse de forma explícita.
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{Campos de los archivos de viajes.}
+\label{tab:campos}
+\begin{tabular}{@{}L{4.6cm}L{9.0cm}@{}}
+\toprule
+\textbf{Campo} & \textbf{Contenido}\\
+\midrule
+\texttt{Genero\_Usuario} & Género de la persona usuaria (F, M, O, ?, NULL).\\
+\texttt{Edad\_Usuario} & Edad en años.\\
+\texttt{Bici} & Matrícula de la bicicleta.\\
+\texttt{Ciclo\_Estacion\_Retiro} & Identificador de la estación de retiro.\\
+\texttt{Fecha\_Retiro} & Fecha de retiro (dd/mm/aaaa).\\
+\texttt{Hora\_Retiro} & Hora de retiro (hh:mm:ss).\\
+\texttt{Ciclo\_EstacionArribo} & Identificador de la estación de arribo.\\
+\texttt{Fecha\_Arribo} & Fecha de arribo (dd/mm/aaaa).\\
+\texttt{Hora\_Arribo} & Hora de arribo (hh:mm:ss).\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ------------------------------------------------------------------
+\section{Metodología}
+
+El proyecto seguirá el modelo de proceso CRISP-DM, que organiza el descubrimiento de conocimiento en seis fases iterativas (tabla~\ref{tab:crispdm}). Los datos se organizarán con una arquitectura \emph{medallion}, en tres capas de calidad creciente: \emph{bronze} conserva los archivos tal como se publican, \emph{silver} contiene los datos limpios y unificados, y \emph{gold} contiene las tablas agregadas para el análisis y el modelado. Así se mantiene la trazabilidad hacia el dato original y la reproducibilidad del proceso.
+
+\begin{table}[htbp]
+\centering
+\caption{Fases de CRISP-DM y actividades del proyecto.}
+\label{tab:crispdm}
+\begin{tabular}{@{}L{4.2cm}L{9.5cm}@{}}
+\toprule
+\textbf{Fase CRISP-DM} & \textbf{Qué se hará en este proyecto}\\
+\midrule
+1. Comprensión del negocio & Definir el problema, los objetivos de minería y los criterios de éxito.\\
+2. Comprensión de los datos & Descargar, perfilar y explorar los 22 archivos mensuales; documentar esquemas.\\
+3. Preparación de los datos & Unificar esquemas, limpiar, validar, construir el catálogo de estaciones y los atributos.\\
+4. Modelado & Agrupación de estaciones; regresión de retiros por estación y hora.\\
+5. Evaluación & Validación temporal, comparación de modelos y revisión frente a los objetivos.\\
+6. Despliegue & Entrega reproducible: documentación, resultados y visualizaciones.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Fase 1. Comprensión del negocio.} Se formalizarán el problema y la pregunta de investigación, y se fijarán dos objetivos de minería: (a) agrupar las estaciones en perfiles de uso y (b) predecir los retiros por estación y hora.
+
+\textbf{Fase 2. Comprensión de los datos.} Se trabajará con los 22 archivos mensuales del periodo 2025-01 a 2026-10 ($\approx$ 35.6 millones de viajes), que se conservarán sin modificar junto con metadatos por archivo (URL, fecha de descarga, tamaño, huella \emph{hash} y número de registros). Cada archivo se perfilará (columnas, tipos, formato de fechas, rangos, valores faltantes y duplicados), consolidando los hallazgos de calidad ya detectados (sección~3). Los conteos mensuales y anuales se unificarán con las tablas oficiales (SEMOVI, 2024) y con la serie diaria del portal de datos abiertos (Gobierno de la Ciudad de México, s.f.-a). Se hará una exploración inicial (viajes por mes, hora, día de la semana y estación; distribución de duraciones) y se verificará la cobertura de los catálogos de estaciones frente a los identificadores observados.
+
+\textbf{Fase 3. Preparación de los datos.} En \emph{silver} se asignarán nombres y tipos canónicos a las columnas (incluido el tratamiento de los identificadores de estación como texto), se unificarán los formatos de fecha y hora en la zona horaria \texttt{America/Mexico\_City} y se aplicarán reglas de validación (arribo posterior al retiro, duración plausible, estaciones presentes en algún catálogo y registros duplicados, incluidas posibles republicaciones entre archivos). Los registros rechazados no se eliminarán en silencio: pasarán a una tabla con el motivo del rechazo. Se construirá una dimensión de estaciones con vigencia (inicio y fin de operación inferidos), coordenadas de un catálogo externo (GBFS o SIEG) y relación de estaciones colapsadas o reubicadas dentro de la configuración actual del sistema. En \emph{gold} se generarán tres tablas: (i) demanda por estación y hora (retiros y arribos) con su calendario operativo; (ii) perfil por estación, como vector normalizado de uso por hora y tipo de día, para la agrupación; y (iii) tabla de modelado con atributos de calendario, rezagos de demanda, promedios históricos por estación, hora y día de la semana, indicador de posible censura y, en un segundo experimento, el perfil de la estación. Para evitar la fuga de información (\emph{data leakage}), los atributos históricos se calcularán solo con datos anteriores al instante que se predice.
+
+\textbf{Fase 4. Modelado.} Para el modelo descriptivo se agruparán las estaciones con k-medias, y cada grupo se interpretará en términos de uso. Para el modelo predictivo se ajustarán tres familias de regresión de los retiros por estación y hora: un modelo lineal, un árbol de decisión y un XGBoost. El modelo de referencia será el promedio histórico por estación, hora y día de la semana (o la repetición de la semana anterior). Cada modelo se entrenará en dos configuraciones: solo calendario y rezagos, y calendario y rezagos más perfil de estación. Los hiperparámetros se ajustarán dentro del conjunto de entrenamiento y validación.
+
+\textbf{Fase 5. Evaluación.} Se realizará validación cruzada por bloques de tiempo, además de reportar las métricas vistas en clase. Se reportarán errores por tipo de estación, hora y día, y se analizará la sensibilidad de los resultados a la ampliación de la red, en caso de que ocurra dentro de la ventana de estudio.
+
+% ------------------------------------------------------------------
+\section{Fuentes de datos}
+
+La tabla~\ref{tab:fuentes} enumera las fuentes que se utilizarán, consultadas el 1 de noviembre de 2026. La fuente principal es el histórico de viajes de Ecobici, del que se usa el subconjunto de 2025-01 a 2026-10; el resto se usará como catálogo de estaciones, referencia de reconciliación, documentación de los datos o covariable.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Fuentes de datos del proyecto.}
+\label{tab:fuentes}
+\begin{tabular}{@{}L{3.4cm}L{4.2cm}L{3.2cm}L{3.0cm}@{}}
+\toprule
+\textbf{Fuente} & \textbf{Descripción} & \textbf{Uso en el proyecto} & \textbf{Enlace}\\
+\midrule
+1. Ecobici, Datos abiertos (Ecobici, s.f.-a) & Archivos CSV mensuales de viajes; subconjunto 2025-01 a 2026-10 (22 archivos, $\approx$ 35.6 M de viajes); nueve campos sin coordenadas & Fuente principal & \href{https://ecobici.cdmx.gob.mx/datos-abiertos/}{datos-abiertos}\\
+2. Ecobici, feed GBFS (Ecobici, s.f.-c) & Estado en tiempo real de estaciones y disponibilidad; sin historia & Catálogo y coordenadas de estaciones actuales & \href{https://gbfs.mex.lyftbikes.com/gbfs/gbfs.json}{gbfs.json}\\
+3. Especificación GBFS (NABSA, s.f.) & Documentación del estándar GBFS & Interpretar los campos del feed & \href{https://github.com/NABSA/gbfs}{NABSA/gbfs}\\
+4. Afluencia diaria del sistema Ecobici (Gobierno de la Ciudad de México, s.f.-a) & Viajes diarios del sistema & Reconciliación de los conteos de los CSV & \href{https://datos.cdmx.gob.mx/dataset/afluencia-diaria-del-sistema-ecobici}{afluencia-diaria}\\
+5. Capa ``Cicloestaciones Ecobici'' (IPDP, s.f.) & Capa geoespacial de cicloestaciones & Coordenadas alternativas de las estaciones & \href{https://sieg.cdmx.gob.mx/layers/geonode\%3Acicloestaciones_ecobici}{SIEG CDMX}\\
+6. Ecobici, Estadísticas (Ecobici, s.f.-b) & Total de usuarios por mes y acumulados & Contexto y validación de membresías & \href{https://ecobici.cdmx.gob.mx/estadisticas/}{estadisticas}\\
+7. Desempeño de ECOBICI 2019-2024 (SEMOVI, 2024) & Tablas oficiales de viajes mensuales y anuales, por hora, género y edad; evolución del sistema & Reconciliación y contexto & \href{https://ecobici.cdmx.gob.mx/wp-content/uploads/2024/10/Datos-del-desempeno-de-ECOBICI-2019-2024.pdf}{PDF}\\
+8. Resolución INFOCDMX/RR.IP.3945/2023 (INFOCDMX, 2023) & Descripción oficial de los campos del CSV y estado del sistema en 2023 & Documentación de la estructura de los datos & \href{https://documentosobligaciones.infocdmx.org.mx/ST/LTAIPRC-2016-OT/Art133/Fr01/2023/T03/INFOCDMX.RR.IP.3945.2023.pdf}{PDF}\\
+9. Infraestructura vial ciclista (Gobierno de la Ciudad de México, s.f.-b) & Infraestructura ciclista en formato \emph{shapefile} & Covariable espacial opcional & \href{https://datos.cdmx.gob.mx/dataset/infraestructura-vial-ciclista}{infraestructura-vial-ciclista}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ------------------------------------------------------------------
+\section{Plan de trabajo}
+
+La tabla~\ref{tab:plan} presenta una distribución tentativa del trabajo.
+
+\begin{table}[htbp]
+\centering
+\caption{Plan de trabajo tentativo.}
+\label{tab:plan}
+\begin{tabular}{@{}L{5.0cm}L{9.0cm}@{}}
+\toprule
+\textbf{Etapa} & \textbf{Producto}\\
+\midrule
+Comprensión del negocio y diseño & Planteamiento, pregunta, criterios de éxito y justificación de la ventana 2025--2026.\\
+Ingesta y perfilado & Archivos crudos, bitácora de esquemas y reconciliación de conteos.\\
+Limpieza y construcción de tablas analíticas & Tablas analíticas, catálogo de estaciones y reporte de calidad.\\
+Modelado & Perfiles de estación y modelos de regresión.\\
+Evaluación e interpretación & Comparación de modelos y análisis de errores.\\
+Redacción y entrega final & Informe en PDF y código reproducible.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ------------------------------------------------------------------
+\section{Limitaciones y riesgos}
+\label{sec:limitaciones}
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Demanda censurada.} Los viajes registrados subestiman la demanda donde y cuando faltan bicicletas o anclajes.
+  \item \textbf{Cambios de esquema entre archivos.} Dentro de la propia ventana cambian el tipo de \texttt{Edad\_Usuario} (entero frente a decimal) y el fin de línea (LF frente a CRLF); se mitigarán con la bitácora de esquemas y la normalización en \emph{silver}.
+  \item \textbf{Sin coordenadas en los viajes.} Los CSV no traen ubicación de estaciones; las coordenadas dependen de un catálogo externo (GBFS o SIEG) que puede no cubrir todas las estaciones observadas.
+  \item \textbf{Identificación de estaciones.} Aun dentro del sistema actual existen estaciones colapsadas, reubicadas, desinstaladas y nuevas (SEMOVI, 2024); los identificadores con ceros a la izquierda deben tratarse como texto. Se requiere un catálogo con vigencia.
+  \item \textbf{Discontinuidad por ampliación.} Se ha anunciado una nueva ampliación de 687 a 1{,}111 cicloestaciones y 15{,}000 bicicletas (Crónica, 2026; Expansión, 2026), que podría generar un cambio estructural hacia el final de la ventana de estudio y deberá vigilarse.
+  \item \textbf{Reconciliación imperfecta.} Las cifras oficiales pueden diferir de los conteos crudos por criterios de depuración.
+  \item \textbf{Datos personales.} Los archivos incluyen atributos de las personas usuarias (género y edad); se usarán solo de forma agregada y no se intentará identificar a nadie; se consultarán el aviso de privacidad y los términos de uso del sitio (\href{https://ecobici.cdmx.gob.mx/terminos-condiciones/}{términos y condiciones}).
+  \item \textbf{Volumen y heterogeneidad.} Veintidós meses de archivos mensuales ($\approx$ 35.6 millones de viajes) exigen un formato columnar y procesamiento por lotes.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\section*{Referencias}
+\addcontentsline{toc}{section}{Referencias}
+
+\subsection*{Datos}
+\begin{list}{}{\setlength{\leftmargin}{1.2cm}\setlength{\itemindent}{-1.2cm}}
+\item Ecobici. (s.f.-a). \emph{Datos abiertos} [Conjunto de datos de viajes históricos en formato CSV]. Sistema de Bicicletas Públicas, Gobierno de la Ciudad de México. Consultado el 1 de noviembre de 2026, desde \url{https://ecobici.cdmx.gob.mx/datos-abiertos/}
+\item Ecobici. (s.f.-b). \emph{Estadísticas}. \url{https://ecobici.cdmx.gob.mx/estadisticas/}
+\item Ecobici. (s.f.-c). \emph{Feed GBFS en tiempo real} [Datos en formato JSON]. Consultado el 1 de noviembre de 2026, desde \url{https://gbfs.mex.lyftbikes.com/gbfs/gbfs.json}
+\item Gobierno de la Ciudad de México. (s.f.-a). \emph{Afluencia diaria del sistema Ecobici} [Conjunto de datos]. Portal de Datos Abiertos de la Ciudad de México. \url{https://datos.cdmx.gob.mx/dataset/afluencia-diaria-del-sistema-ecobici}
+\item Gobierno de la Ciudad de México. (s.f.-b). \emph{Infraestructura vial ciclista} [Conjunto de datos]. Portal de Datos Abiertos de la Ciudad de México. \url{https://datos.cdmx.gob.mx/dataset/infraestructura-vial-ciclista}
+\item Instituto de Planeación Democrática y Prospectiva de la Ciudad de México. (s.f.). \emph{Cicloestaciones Ecobici} [Capa geoespacial]. SIEG CDMX. \url{https://sieg.cdmx.gob.mx/layers/geonode\%3Acicloestaciones_ecobici}
+\item North American Bikeshare \& Scootershare Association. (s.f.). \emph{General Bikeshare Feed Specification (GBFS)} [Especificación]. \url{https://github.com/NABSA/gbfs}
+\end{list}
+
+\subsection*{Documentos de contexto y de documentación de los datos}
+\begin{list}{}{\setlength{\leftmargin}{1.2cm}\setlength{\itemindent}{-1.2cm}}
+\item Crónica. (2026, 28 de agosto). \emph{Ecobici crecerá a 15 mil bicicletas y llegará a Iztapalapa, Iztacalco y Tlalpan.} \url{https://www.cronica.com.mx/metropoli/2026/08/28/ecobici-crecera-a-15-mil-bicicletas-y-llegara-a-iztapalapa-iztacalco-y-tlalpan/}
+\item Expansión. (2025, 8 de enero). \emph{Ecobici rompe récord en 2024: alcanza más de 22 millones de viajes.} \url{https://politica.expansion.mx/cdmx/2025/01/08/el-sistema-ecobici-rompe-record-en-2024-alcanza-mas-de-22-millones-de-viajes}
+\item Expansión. (2026, 1 de septiembre). \emph{Ecobici está entre los sistemas de bicicletas compartidas más utilizados del mundo: 8.3 viajes por bici al día.} \url{https://politica.expansion.mx/cdmx/2026/09/01/ecobici-viajes-al-dia-cdmx}
+\item Heraldo de México. (2025, 7 de agosto). \emph{Reporta Ecobici hasta 25 mil usuarios diarios en CDMX.} \url{https://heraldodemexico.com.mx/nacional/2025/8/7/reporta-ecobici-hasta-25-mil-usuarios-diarios-en-cdmx-720978-amp.html}
+\item Instituto de Transparencia, Acceso a la Información Pública, Protección de Datos Personales y Rendición de Cuentas de la Ciudad de México. (2023, 2 de agosto). \emph{Resolución del recurso de revisión INFOCDMX/RR.IP.3945/2023} [Sujeto obligado: Secretaría de Movilidad]. \url{https://documentosobligaciones.infocdmx.org.mx/ST/LTAIPRC-2016-OT/Art133/Fr01/2023/T03/INFOCDMX.RR.IP.3945.2023.pdf}
+\item Secretaría de Movilidad de la Ciudad de México. (2024, septiembre). \emph{Datos del desempeño de ECOBICI 2019-2024}. Ecobici. \url{https://ecobici.cdmx.gob.mx/wp-content/uploads/2024/10/Datos-del-desempeno-de-ECOBICI-2019-2024.pdf}
+\end{list}
+
+\end{document}
